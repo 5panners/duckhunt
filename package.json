@@ -1,0 +1,25 @@
+{
+  "name": "christmas-duck-hunt",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test/aim.mjs && node test/play.mjs",
+    "build": "esbuild src/host.js src/phone.js --bundle --minify --format=iife --target=es2022,safari16 --outdir=dist",
+    "dev": "python3 -m http.server 8471"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "peerjs": "1.5",
+    "qrcode-generator": "1.4",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
+  },
+  "private": true
+}
