@@ -1,0 +1,5 @@
+// Keeps a headless big screen open for a minute or two so a real device or simulator can join. Prints the room code.
+import { chromium } from 'playwright-core';
+const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu'] }), p = await b.newPage({ viewport: { width: 960, height: 540 } });
+p.on('pageerror', (e) => console.log('ERR', e.message)); await p.goto('http://localhost:8471/?host&nofull'); await p.waitForFunction(() => !document.getElementById('enter').disabled, null, { timeout: 60000 }); await p.click('#enter'); await p.waitForFunction(() => /^[A-Z]{4}$/.test(document.getElementById('code').textContent)); console.log('CODE', await p.textContent('#code'));
+let last = ''; const end = Date.now() + (+process.env.SECS || 240) * 1000; while (Date.now() < end) { const s = JSON.stringify((await p.evaluate(() => window.__dh.s.players)).map((q) => [q.name, q.on, q.x.toFixed(2), q.y.toFixed(2), q.ammo])); if (s !== last) console.log((last = s)); await p.waitForTimeout(700); } await b.close();
