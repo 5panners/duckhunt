@@ -13,7 +13,7 @@ document.body.insertAdjacentHTML('beforeend', `
 <section class="scr" id="cal" hidden><h1>Point at<br>the <b>middle</b></h1>
  <div id="aimart"><svg viewBox="0 0 200 150"><rect x="35" y="6" width="130" height="74" rx="7" fill="#0a1030" stroke="#ffcf6b" stroke-width="4"/><circle cx="100" cy="43" r="13" fill="none" stroke="#fff" stroke-width="3"/><circle cx="100" cy="43" r="3" fill="#fff"/><path d="M100 104V62" stroke="#ffcf6b" stroke-width="3" stroke-dasharray="4 5"/><rect x="84" y="106" width="32" height="42" rx="6" fill="#c8202f" stroke="#fff" stroke-width="3"/></svg></div>
  <p id="calT">Hold your phone like a TV remote and aim at the centre of the big screen.</p><button class="big" id="calB">I'm pointing at it</button></section>
-<section class="scr" id="pad" hidden><header><span id="who"></span><strong id="sc">0</strong></header>
+<section class="scr" id="pad" hidden><header><span id="who"></span><small id="lag"></small><strong id="sc">0</strong></header>
  <button id="fire"><span id="ft">Throw!</span><div id="ammo"></div><small id="fs"></small></button>
  <footer><button id="ctr">Re-centre</button><button id="easy" aria-pressed="false">Easy aim</button><button id="go" hidden>Start game</button></footer></section>`);
 const $ = (i) => document.getElementById(i), show = (id) => ['join1', 'cal', 'pad'].forEach((s) => ($(s).hidden = s !== id));
@@ -32,7 +32,7 @@ async function askMotion() {
     if (DeviceOrientationEvent.requestPermission && (await DeviceOrientationEvent.requestPermission()) !== 'granted') return false;
     return await new Promise((ok) => {
       const t = setTimeout(() => ok(false), 1200);
-      addEventListener('deviceorientation', (e) => { if (e.alpha == null || e.beta == null) return; clearTimeout(t); motion = true; aimer.feed(e); ok(true); });
+      addEventListener('deviceorientation', (e) => { if (e.alpha == null || e.beta == null) return; clearTimeout(t); motion = true; aimer.feed(e); ok(true); sendAim(); });
     });
   } catch { return false; }
 }
@@ -60,18 +60,23 @@ $('ctr').onclick = () => { aimer.center(); tx = ty = 0; tone(500, 900, 0.1); };
 $('easy').onclick = () => { const on = $('easy').getAttribute('aria-pressed') !== 'true'; $('easy').setAttribute('aria-pressed', on); net.send({ t: 'easy', on }); };
 $('go').onclick = () => net.send({ t: 'start' });
 
-let tx = 0, ty = 0, pid = null, px, py, moved = 0, seq = 0;
+let tx = 0, ty = 0, pid = null, px, py, moved = 0, seq = Date.now(), sid = Date.now(), shots = [], sent = 0, rtt = 0;
 const pos = () => (touch ? [tx, ty] : aimer.read());
-const fire = () => { const [x, y] = pos(); net.send({ t: 'f', x: +x.toFixed(4), y: +y.toFixed(4) }); if (ammo > 0) { tone(700, 180, 0.12, 'triangle'); buzz(15); } else tone(160, 120, 0.08, 'square', 0.1); };
+// each throw rides along with every aim update for a moment, so one lost packet can't lose or delay it; the big screen ignores repeats
+const recent = () => { const n = performance.now(); shots = shots.filter((s) => n - s[3] < 350); return shots.map(([i, x, y, t]) => [i, x, y, Math.round(n - t)]); };
+const sendAim = () => { if (!playing || !net) return; const n = performance.now(); if (n - sent < 12) return; sent = n; const [x, y] = pos(), m = { t: 'a', n: ++seq, x: +x.toFixed(4), y: +y.toFixed(4) }, r = recent(); if (r.length) m.r = r; net.aim(m); };
+const fire = () => { const [x, y] = pos().map((v) => +v.toFixed(4)); shots.push([++sid, x, y, performance.now()]); net.send({ t: 'f', x, y, r: recent() }); sent = 0; sendAim(); if (ammo > 0) { tone(700, 180, 0.12, 'triangle'); buzz(15); } else tone(160, 120, 0.08, 'square', 0.1); };
 const F = $('fire');
 F.addEventListener('pointerdown', (e) => { e.preventDefault(); F.classList.add('dn'); pid = e.pointerId; px = e.clientX; py = e.clientY; moved = 0; F.setPointerCapture(pid); if (!touch) fire(); });
 F.addEventListener('pointermove', (e) => { if (!touch || e.pointerId !== pid) return; const dx = e.clientX - px, dy = e.clientY - py; px = e.clientX; py = e.clientY; moved += Math.abs(dx) + Math.abs(dy); tx = Math.max(-1, Math.min(1, tx + dx / 130)); ty = Math.max(-1, Math.min(1, ty - dy / 110)); });
 const up = () => { F.classList.remove('dn'); if (touch && pid != null && moved < 9) fire(); pid = null; }; F.addEventListener('pointerup', up); F.addEventListener('pointercancel', () => { pid = null; F.classList.remove('dn'); });
 document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false }); document.addEventListener('gesturestart', (e) => e.preventDefault());
-setInterval(() => { if (!playing || !net) return; const [x, y] = pos(); net.aim({ t: 'a', n: ++seq, x: +x.toFixed(4), y: +y.toFixed(4) }); }, 1000 / 60);
+setInterval(() => { if (performance.now() - sent > 15) sendAim(); }, 1000 / 60); // finger aiming, and a safety net if the sensor pauses
+let relay = false; setInterval(() => net?.ping({ t: 'pg', k: performance.now(), l: rtt }), 500); setInterval(async () => { if (playing && net) relay = await net.relayed(); }, 5000);
 
 const flash = (c) => { F.classList.remove('hit', 'bad'); void F.offsetWidth; F.classList.add(c); };
 function recv(m) {
+  if (m.t === 'pg') { const v = performance.now() - m.k; rtt = rtt ? rtt * 0.8 + v * 0.2 : v; $('lag').textContent = `${Math.round(rtt)} ms${relay ? ' via internet' : ''}`; $('lag').className = relay || rtt > 90 ? 'slow' : ''; return; }
   if (m.t === 'you') { document.body.style.setProperty('--c', m.c); $('who').textContent = `${av} ${st.dhname}`; $('sc').textContent = m.s.toLocaleString(); }
   if (m.t === 'am') { ammo = m.n; [...$('ammo').children].forEach((e, i) => e.classList.toggle('no', i >= m.n)); $('ft').textContent = m.n ? 'Throw!' : 'Rolling…'; }
   if (m.t === 'h') { $('sc').textContent = m.s.toLocaleString(); if (m.p > 0) { flash('hit'); tone(900, 1700, 0.16); buzz(35); } else { flash('bad'); tone(240, 90, 0.35, 'sawtooth', 0.18); buzz([60, 40, 60]); } $('fs').textContent = m.k || ''; }

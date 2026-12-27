@@ -45,12 +45,15 @@ const tell = (p, m) => p.peer && net.send(p.peer, m);
 const sendPhase = (p, msg) => tell(p, { t: 'ph', lobby: phase === 'lobby' || phase === 'results', again: phase === 'results', s: p.score, msg: msg ?? (phase === 'lobby' ? 'Practise while you wait' : '') });
 function onMsg(id, m) {
   const p = byPeer.get(id); if (!p) return; const num = (v) => (Number.isFinite(v) ? Math.max(-1.1, Math.min(1.1, v)) : 0);
-  if (m.t === 'a') { if (m.n > p.seq) { p.seq = m.n; p.tx = num(m.x); p.ty = num(m.y); } }
-  else if (m.t === 'f') { p.tx = num(m.x); p.ty = num(m.y); shoot(p, p.tx, p.ty); }
+  if (m.t === 'a') { if (m.n > p.seq) { p.seq = m.n; p.tx = num(m.x); p.ty = num(m.y); } thrown(p, m.r, num); }
+  else if (m.t === 'f') { if (m.r) thrown(p, m.r, num); else shoot(p, num(m.x), num(m.y)); }
+  else if (m.t === 'pg') { p.lat = Math.max(0, Math.min(200, (+m.l || 0) / 2)); net.fast(id, m); }
   else if (m.t === 'easy') p.easy = !!m.on;
   else if (m.t === 'ready') { p.ready = true; roster(); }
   else if (m.t === 'start') begin();
 }
+// throws arrive several times over (see phone.js); act on each one once
+function thrown(p, list, num) { if (!Array.isArray(list)) return; for (const s of list.slice(-6)) if (Array.isArray(s) && s[0] > (p.sid || 0)) { p.sid = s[0]; shoot(p, num(s[1]), num(s[2]), (p.lat || 0) + Math.max(0, Math.min(350, +s[3] || 0))); } }
 function roster() {
   const a = [...players.values()];
   $('roster').innerHTML = a.length ? a.filter((p) => p.on).map((p) => `<div class="chip" style="--c:${p.c}"><i>${esc(p.av)}</i>${esc(p.name)}</div>`).join('') : '<div class="chip" style="--c:#ffcf6b">Waiting for the first player</div>';
@@ -68,6 +71,8 @@ function prep() {
   variants.gift = [M.gift, recolor(recolor(M.gift, 'gift_paper', '#b80f1c'), 'gift_ribbon', '#f3c04b'), recolor(recolor(M.gift, 'gift_paper', '#1549b0'), 'gift_ribbon', '#e8edf5'), recolor(recolor(M.gift, 'gift_paper', '#7a1fa2'), 'gift_ribbon', '#f3c04b')];
   for (const k of ['duck', 'ginger', 'cane', 'snowman', 'star', 'pudding', 'penguin', 'sleigh']) variants[k] = [M[k]];
   snowGeo = new T.IcosahedronGeometry(0.15, 4); { const a = snowGeo.attributes.position, v = new T.Vector3(); for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i); v.multiplyScalar(1 + 0.07 * Math.sin(v.x * 61 + 1) * Math.sin(v.y * 53) + 0.05 * Math.sin(v.z * 97 + v.x * 40)); a.setXYZ(i, v.x, v.y, v.z); } snowGeo.computeVertexNormals(); } snowMat = new T.MeshStandardMaterial({ color: '#f4f8ff', roughness: 0.7 });
+  // draw everything once now, so nothing stutters the first time it appears
+  const all = Object.values(variants).flat().map((v) => v.clone(true)); all.push(new T.Mesh(snowGeo, snowMat), new T.Mesh(stage.shadowGeo, stage.shadowMat)); all.forEach((o, i) => { o.position.set((i % 6) - 2.5, Math.floor(i / 6) - 1.5, -9); stage.scene.add(o); }); stage.render(0.001); all.forEach((o) => stage.scene.remove(o));
 }
 let snowGeo, snowMat;
 const lane = (z) => (ROUNDS[Math.max(0, round)]?.w === 'parlour' ? -1.7 : Math.max(-1.95, Math.min(...[-0.55, -0.3, -0.12, 0.12, 0.3, 0.55].map((u) => stage.groundAt(u * z * TX, z)))));
@@ -114,25 +119,39 @@ const clearTargets = () => { targets.forEach(kill); targets = []; };
 
 // ---------------------------------------------------------------- shooting
 const scr = (v) => [v.x / (-v.z * TX), v.y / (-v.z * TY)];
-function find(p, x, y) {
-  let best = null, bd = 1e9; const grow = p.easy ? 1.75 : 1.12;
+// Judge a throw by what the player saw. Their tap reaches us late, and they were looking at a picture that was already a little old,
+// so compare the pointer and the targets as they were drawn at each moment of the last fraction of a second, and keep the best match.
+const SEEN = 170, KEEP = 700; // ms: screen delay plus finger time; how much history to hold
+function remember(now) {
+  for (const t of targets) { const [x, y] = scr(t.g.position), h = (t.h ||= []); h.push([now, x, y, t.z]); while (h[0][0] < now - KEEP) h.shift(); }
+  for (const p of players.values()) { const h = (p.h ||= []); h.push([now, p.x, p.y]); while (h[0][0] < now - KEEP) h.shift(); }
+}
+function find(p, x, y, late = 0) {
+  const now = performance.now(), from = now - late - (p.uid === 'mouse' ? 60 : SEEN), mid = now - late - 60, ptr = new Map((p.h || []).map((h) => [h[0], h])); let best = null, bd = 1e9;
   for (const t of targets) {
-    if (t.dead || t.fall || (t.claimed && t.kind !== 'sleigh')) continue; const [sx, sy] = scr(t.g.position); if (Math.abs(sx) > 1.05 || Math.abs(sy) > 1.05) continue;
-    const R = Math.max((RAD[t.kind] * t.s) / (t.z * TX), 0.045) * (t.kind === 'penguin' ? 0.85 : grow), d = Math.hypot(x - sx, ((y - sy) * 9) / 16); if (d > R || d / R + (t.kind === 'penguin' ? 0.4 : 0) > bd) continue;
-    if (stage.depthAt(sx, sy) < t.z - 0.6 && stage.depthAt(x, y) < t.z - 0.6) continue; // safely behind something
-    bd = d / R + (t.kind === 'penguin' ? 0.4 : 0); best = t;
+    if (t.dead || t.fall) continue; let H = (t.h || []).filter((h) => h[0] >= from); if (!H.length) H = [[now, ...scr(t.g.position), t.z]];
+    if (t.kind === 'penguin') H = [H.reduce((a, b) => (Math.abs(b[0] - mid) < Math.abs(a[0] - mid) ? b : a))]; // never stretch the window for the ones to avoid
+    const taken = t.claimed && t.kind !== 'sleigh' ? 2 : 0; // someone's snowball is already on its way: only if nothing else fits
+    for (const h of H) { const q = ptr.get(h[0]); let d = near(p, t, h, x, y); if (q) d = Math.min(d, near(p, t, h, q[1], q[2])); if (d + taken < bd) { bd = d + taken; best = t; } }
   } return best;
 }
-function shoot(p, x, y) {
+function near(p, t, [, sx, sy, z], x, y) { // 0 = dead centre, 1 = edge, 1e9 = miss
+  const pen = t.kind === 'penguin', grow = p.easy ? 1.75 : 1.2; if (Math.abs(sx) > 1.05 || Math.abs(sy) > 1.05) return 1e9;
+  const R = Math.max((RAD[t.kind] * t.s) / (z * TX), 0.05) * (pen ? 0.85 : grow); let d = Math.hypot(x - sx, ((y - sy) * 9) / 16) / R;
+  if (t.kind === 'sleigh') for (const k of [2.5, 3.75, 5]) d = Math.min(d, Math.hypot(x - sx - (t.dir * k) / (z * TX), ((y - sy) * 9) / 16) / R); // the ducks pulling it count too
+  if (d > 1 || (stage.depthAt(sx, sy) < z - 0.6 && stage.depthAt(x, y) < z - 0.6)) return 1e9; // off target, or safely behind something
+  return d + (pen ? 0.4 : 0);
+}
+function shoot(p, x, y, late) {
   if (!['lobby', 'play'].includes(phase) || p.reload > 0) return; const pan = x * 0.7;
   p.ammo--; tell(p, { t: 'am', n: p.ammo }); if (p.ammo <= 0) p.reload = 0.95;
-  sfx('throw', pan); p.kick = 1; const t = find(p, x, y); if (phase === 'play') p.shots++; if (t && t.kind !== 'sleigh') t.claimed = true;
+  sfx('throw', pan); p.kick = 1; const t = find(p, x, y, late); if (phase === 'play') p.shots++; if (t && t.kind !== 'sleigh') t.claimed = true;
   const z = t ? t.z : Math.min(26, Math.max(4, stage.depthAt(x, y) - 0.15)), T = stage.THREE, m = new T.Mesh(snowGeo, snowMat), n = [...players.values()].indexOf(p), from = new T.Vector3(((n + 0.5) / Math.max(1, players.size) - 0.5) * 2.2, -1.15, -2.2);
-  stage.scene.add(m); balls.push({ p, t, m, from, to: new T.Vector3(x * z * TX, y * z * TY, -z), a: 0, d: 0.13 + z * 0.004, sky: !t && stage.depthAt(x, y) > 60 });
+  stage.scene.add(m); balls.push({ p, t, m, from, to: new T.Vector3(x * z * TX, y * z * TY, -z), a: 0, d: 0.06 + z * 0.0025, sky: !t && stage.depthAt(x, y) > 60 });
 }
 function land(b) {
   stage.scene.remove(b.m); const { p, t } = b;
-  if (!t || t.dead) { if (!b.sky) { stage.fx.puff(b.to, 9, { s: 0.28, v: 1.3, l: 0.5 }); sfx('miss', 0); } if (phase === 'play' && !t) { p.streak = 0; paint(p); } return; }
+  if (!t || t.dead || t.fall) { if (!b.sky) { stage.fx.puff(b.to, 9, { s: 0.28, v: 1.3, l: 0.5 }); sfx('miss', 0); } if (phase === 'play' && !t) { p.streak = 0; paint(p); } return; }
   hit(p, t);
 }
 function award(p, base, t, label) {
@@ -199,7 +218,8 @@ const ret = $('ret'), cx = ret.getContext('2d');
 function reticles(dt) {
   const w = view.clientWidth, h = view.clientHeight, d = Math.min(2, devicePixelRatio); if (ret.width !== Math.round(w * d)) { ret.width = Math.round(w * d); ret.height = Math.round(h * d); } cx.setTransform(d, 0, 0, d, 0, 0); cx.clearRect(0, 0, w, h); if (!['lobby', 'play', 'intro'].includes(phase)) return;
   for (const p of players.values()) {
-    if (!p.on) continue; const k = 1 - Math.exp(-dt * 26); p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.kick = Math.max(0, (p.kick || 0) - dt * 6);
+    if (!p.on) continue; const far = Math.hypot(p.tx - p.x, p.ty - p.y), k = 1 - Math.exp(-dt * Math.min(130, 32 + far * 900)); // steady when still, instant when swinging
+    p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.kick = Math.max(0, (p.kick || 0) - dt * 6);
     const x = (p.x * 0.5 + 0.5) * w, y = (0.5 - p.y * 0.5) * h, R = w * (p.easy ? 0.027 : 0.021) * (1 + p.kick * 0.35); cx.lineCap = 'round';
     for (const [c, l] of [['#000a', 0.0062], [p.c, 0.0034]]) { cx.strokeStyle = c; cx.lineWidth = w * l; cx.beginPath(); cx.arc(x, y, R, 0, 7); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { cx.moveTo(x + a * R * 0.72, y + b * R * 0.72); cx.lineTo(x + a * R * 1.35, y + b * R * 1.35); } cx.stroke(); }
     cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, w * 0.0022, 0, 7); cx.fill();
@@ -216,7 +236,7 @@ function tick(dt) {
   for (const b of balls) { b.a += dt; const k = Math.min(1, b.a / b.d), e = b.t && !b.t.dead ? b.t.g.position : b.to; b.m.position.lerpVectors(b.from, e, k); b.m.position.y += Math.sin(k * 3.14) * 0.5; b.m.rotation.x += dt * 20; b.m.scale.setScalar(0.3 + 0.7 * k); if (k >= 1) { land(b); b.done = 1; } } balls = balls.filter((b) => !b.done);
   shake = Math.max(0, shake - dt * 2); view.style.transform = shake ? `translate(${(r() - 0.5) * shake * 1.6}%,${(r() - 0.5) * shake * 1.6}%) scale(1.01)` : '';
 }
-function frame(now) { const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; tick(dt); stage.render(dt); reticles(dt); requestAnimationFrame(frame); }
+function frame(now) { const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; tick(dt); stage.render(dt); reticles(dt); remember(performance.now()); requestAnimationFrame(frame); }
 
 // A flat picture with its own white border: dark-mode tools recolour SVG and CSS, but leave pictures alone.
 function qrImage(q) {
