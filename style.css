@@ -63,7 +63,7 @@ h1 b{color:var(--gold)}
 #aimart{height:26vh;display:grid;place-items:center}#aimart svg{height:100%}
 #pad{padding-inline:14px;gap:10px;justify-content:stretch}
 #pad header{display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:19px}
-#pad header strong{font-size:28px;font-variant-numeric:tabular-nums}
+#lag{font-size:13px;font-weight:600;opacity:.6;font-variant-numeric:tabular-nums}#lag.slow{opacity:1;color:#ffb27a}#pad header strong{font-size:28px;font-variant-numeric:tabular-nums}
 #fire{flex:1;border-radius:34px;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--c) 85%,#fff),var(--c) 45%,color-mix(in srgb,var(--c) 45%,#000));box-shadow:inset 0 6px 0 #fff5,inset 0 -12px 0 #0005,0 10px 30px #0008;display:grid;place-content:center;justify-items:center;gap:14px;font:700 40px var(--disp);color:#fff;text-shadow:0 2px 6px #0008;transition:scale .06s}
 #fire.dn{scale:.975;filter:brightness(1.25)}#fire.hit{animation:hit .3s}#fire.bad{animation:shake .35s}
 #fire small{font:600 17px var(--ui)}

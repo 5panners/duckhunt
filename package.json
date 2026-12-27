@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test/aim.mjs && node test/play.mjs",
+    "test": "node test/aim.mjs && node test/lag.mjs && node test/play.mjs",
     "build": "esbuild src/host.js src/phone.js --bundle --minify --format=iife --target=es2022,safari16 --outdir=dist",
     "dev": "python3 -m http.server 8471"
   },
