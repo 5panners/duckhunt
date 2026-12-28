@@ -67,7 +67,6 @@ h1 b{color:var(--gold)}
 #fire{flex:1;border-radius:34px;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--c) 85%,#fff),var(--c) 45%,color-mix(in srgb,var(--c) 45%,#000));box-shadow:inset 0 6px 0 #fff5,inset 0 -12px 0 #0005,0 10px 30px #0008;display:grid;place-content:center;justify-items:center;gap:14px;font:700 40px var(--disp);color:#fff;text-shadow:0 2px 6px #0008;transition:scale .06s}
 #fire.dn{scale:.975;filter:brightness(1.25)}#fire.hit{animation:hit .3s}#fire.bad{animation:shake .35s}
 #fire small{font:600 17px var(--ui)}
-#ammo{display:flex;gap:7px;justify-content:center;height:26px}#ammo i{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#b9cdf0);box-shadow:0 2px 4px #0007}#ammo i.no{opacity:.18}
 #pad footer{display:flex;gap:10px}#pad footer button{flex:1;padding:14px 6px;border-radius:16px;background:#ffffff1f;font-weight:700;font-size:16px}#pad footer [aria-pressed=true]{background:#2c7a4b}
 #go{background:linear-gradient(#e63946,#a80f1f)!important}
 @keyframes hit{30%{filter:brightness(1.9) saturate(.6)}}@keyframes shake{25%{translate:-10px}50%{translate:10px}75%{translate:-6px}}

@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0b1230">
 <title>Christmas Duck Hunt</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦆</text></svg>">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <script>
@@ -16,7 +16,7 @@
   const q = new URLSearchParams(location.search);
   const phone = q.has('room') || q.has('pad') || (!q.has('host') && matchMedia('(pointer:coarse)').matches && Math.min(screen.width, screen.height) < 600);
   document.body.className = phone ? 'phone' : 'host';
-  const s = document.createElement('script'); s.src = phone ? 'dist/phone.js?v=3' : 'dist/host.js?v=3'; document.body.append(s);
+  const s = document.createElement('script'); s.src = phone ? 'dist/phone.js?v=4' : 'dist/host.js?v=4'; document.body.append(s);
 </script>
 </body>
 </html>
