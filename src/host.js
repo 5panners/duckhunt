@@ -4,7 +4,7 @@ import { makeStage, TX, TY } from './stage.js';
 import { initAudio, sfx, music, duck, toggleSound } from './audio.js';
 
 const Q = new URLSearchParams(location.search), r = Math.random, rnd = (a, b) => a + r() * (b - a), pick = (a) => a[Math.floor(r() * a.length)];
-const COLORS = ['#ff4d5e', '#45c4ff', '#5fe07a', '#ffc93c', '#c98bff', '#ff8f3c', '#ff8ad4', '#5ff0dc'], MAX = 8, AMMO = 8;
+const COLORS = ['#ff4d5e', '#45c4ff', '#5fe07a', '#ffc93c', '#c98bff', '#ff8f3c', '#ff8ad4', '#5ff0dc'], MAX = 8;
 const LEN = +Q.get('len') || 60;
 const ROUNDS = [
   { w: 'village', name: 'Twinkle Village', tip: 'Knock down the presents, baubles and ducks. Leave the penguins alone!', song: 'jingle', mix: { gift: 5, bauble: 4, duck: 4, ginger: 3, penguin: 1.2, snowman: 2, star: 0.5 } },
@@ -36,10 +36,10 @@ function addPlayer(uid, peer, name, av) {
   let p = players.get(uid);
   if (!p) {
     if (players.size >= MAX) { const g = [...players.values()].find((x) => !x.on); if (g) players.delete(g.uid); else { net.send(peer, { t: 'full' }); setTimeout(() => net.drop(peer), 500); return; } }
-    const used = new Set([...players.values()].map((x) => x.c)); p = { uid, c: COLORS.find((c) => !used.has(c)), score: 0, x: 0, y: 0, tx: 0, ty: 0, seq: 0, ammo: AMMO, reload: 0, streak: 0, best: 0, shots: 0, hits: 0, kinds: {}, easy: false }; players.set(uid, p);
+    const used = new Set([...players.values()].map((x) => x.c)); p = { uid, c: COLORS.find((c) => !used.has(c)), score: 0, x: 0, y: 0, tx: 0, ty: 0, seq: 0, streak: 0, best: 0, shots: 0, hits: 0, kinds: {}, easy: false }; players.set(uid, p);
   } else if (p.peer && p.peer !== peer) byPeer.delete(p.peer);
   Object.assign(p, { peer, name: String(name || 'Elf').slice(0, 10), av: String(av || '🧝').slice(0, 4), on: true, seq: 0 }); if (peer) byPeer.set(peer, p);
-  sfx('join'); tell(p, { t: 'you', c: p.c, s: p.score }); sendPhase(p); tell(p, { t: 'am', n: p.ammo }); roster(); return p;
+  sfx('join'); tell(p, { t: 'you', c: p.c, s: p.score }); sendPhase(p); roster(); return p;
 }
 const tell = (p, m) => p.peer && net.send(p.peer, m);
 const sendPhase = (p, msg) => tell(p, { t: 'ph', lobby: phase === 'lobby' || phase === 'results', again: phase === 'results', s: p.score, msg: msg ?? (phase === 'lobby' ? 'Practise while you wait' : '') });
@@ -143,8 +143,7 @@ function near(p, t, [, sx, sy, z], x, y) { // 0 = dead centre, 1 = edge, 1e9 = m
   return d + (pen ? 0.4 : 0);
 }
 function shoot(p, x, y, late) {
-  if (!['lobby', 'play'].includes(phase) || p.reload > 0) return; const pan = x * 0.7;
-  p.ammo--; tell(p, { t: 'am', n: p.ammo }); if (p.ammo <= 0) p.reload = 0.95;
+  if (!['lobby', 'play'].includes(phase)) return; const pan = x * 0.7;
   sfx('throw', pan); p.kick = 1; const t = find(p, x, y, late); if (phase === 'play') p.shots++; if (t && t.kind !== 'sleigh') t.claimed = true;
   const z = t ? t.z : Math.min(26, Math.max(4, stage.depthAt(x, y) - 0.15)), T = stage.THREE, m = new T.Mesh(snowGeo, snowMat), n = [...players.values()].indexOf(p), from = new T.Vector3(((n + 0.5) / Math.max(1, players.size) - 0.5) * 2.2, -1.15, -2.2);
   stage.scene.add(m); balls.push({ p, t, m, from, to: new T.Vector3(x * z * TX, y * z * TY, -z), a: 0, d: 0.06 + z * 0.0025, sky: !t && stage.depthAt(x, y) > 60 });
@@ -184,10 +183,10 @@ async function cut(world, fn) { const w = $('wash').animate([{ opacity: 0 }, { o
 function lobby() { phase = 'lobby'; round = 0; layer('open', false); layer('results', false); layer('hud', false); layer('lobby', true); stage.setWorld('village'); for (const [k, p] of players) if (!p.on) players.delete(k); music('night'); roster(); everyone(); spawnT = 0.5; }
 async function begin() {
   if ((phase !== 'lobby' && phase !== 'results') || !active().length) return; phase = 'intro'; layer('lobby', false); layer('results', false); music(null);
-  for (const p of players.values()) Object.assign(p, { score: 0, streak: 0, best: 0, shots: 0, hits: 0, kinds: {}, ammo: AMMO, reload: 0 }); board(); everyone('Get ready…');
+  for (const p of players.values()) Object.assign(p, { score: 0, streak: 0, best: 0, shots: 0, hits: 0, kinds: {} }); board(); everyone('Get ready…');
   for (round = 0; round < ROUNDS.length; round++) {
     const R = ROUNDS[round]; clock = LEN; $('clock').textContent = LEN; bossT = round === 2 ? Math.min(32, LEN * 0.55) : null; await cut(R.w, () => layer('hud', true));
-    banner(R.name, R.tip); everyone(R.name); await wait(3.4); for (const n of [3, 2, 1]) { banner(n); sfx('count'); await wait(0.8); } banner('Throw!'); sfx('go'); music(R.song, R.rate || 1); phase = 'play'; spawnT = 0; lastTick = 0; everyone(''); players.forEach((p) => { p.ammo = AMMO; p.reload = 0; tell(p, { t: 'am', n: AMMO }); }); wait(0.8).then(() => phase === 'play' && layer('banner', false));
+    banner(R.name, R.tip); everyone(R.name); await wait(3.4); for (const n of [3, 2, 1]) { banner(n); sfx('count'); await wait(0.8); } banner('Throw!'); sfx('go'); music(R.song, R.rate || 1); phase = 'play'; spawnT = 0; lastTick = 0; everyone(''); wait(0.8).then(() => phase === 'play' && layer('banner', false));
     await new Promise((k) => (roundDone = k)); phase = 'intro'; music(null); sfx('fanfare'); const top = ranked()[0]; banner("Time's up!", top?.score ? `${esc(top.av)} ${esc(top.name)} leads with ${top.score.toLocaleString()}` : ''); everyone("Time's up!"); await wait(3.6); layer('banner', false);
   }
   results();
@@ -223,7 +222,6 @@ function reticles(dt) {
     const x = (p.x * 0.5 + 0.5) * w, y = (0.5 - p.y * 0.5) * h, R = w * (p.easy ? 0.027 : 0.021) * (1 + p.kick * 0.35); cx.lineCap = 'round';
     for (const [c, l] of [['#000a', 0.0062], [p.c, 0.0034]]) { cx.strokeStyle = c; cx.lineWidth = w * l; cx.beginPath(); cx.arc(x, y, R, 0, 7); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { cx.moveTo(x + a * R * 0.72, y + b * R * 0.72); cx.lineTo(x + a * R * 1.35, y + b * R * 1.35); } cx.stroke(); }
     cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, w * 0.0022, 0, 7); cx.fill();
-    if (p.reload > 0) { cx.strokeStyle = '#fff'; cx.lineWidth = w * 0.004; cx.beginPath(); cx.arc(x, y, R * 1.5, -1.57, -1.57 + 6.28 * (1 - p.reload / 0.95)); cx.stroke(); }
     cx.lineJoin = 'round'; cx.font = `700 ${w * 0.0125}px ui-rounded,system-ui`; cx.textAlign = 'center'; const ly = y + R * 1.35 + w * 0.016; cx.lineWidth = w * 0.003; cx.strokeStyle = '#000b'; cx.strokeText(p.name, x, ly); cx.fillStyle = '#fff'; cx.fillText(p.name, x, ly); cx.font = `${w * 0.016}px system-ui`; cx.fillText(p.av, x - R * 1.2, y - R * 0.95);
   }
 }
@@ -231,7 +229,6 @@ let last = 0;
 function tick(dt) {
   for (let i = timers.length; i--;) if ((timers[i].s -= dt) <= 0) timers.splice(i, 1)[0].k();
   if (phase === 'play') { clock -= dt; const c = Math.max(0, Math.ceil(clock)); if (c !== lastTick) { lastTick = c; $('clock').textContent = c; $('clock').classList.toggle('low', c <= 10); if (c <= 5 && c) sfx('tick'); } if (clock <= 0) { const f = roundDone; roundDone = null; clearTargets(); f?.(); } }
-  for (const p of players.values()) if (p.reload > 0 && (p.reload -= dt) <= 0) { p.reload = 0; p.ammo = AMMO; tell(p, { t: 'am', n: AMMO }); }
   spawner(dt); for (const t of [...targets]) if (!t.dead && step(t, dt)) kill(t); targets = targets.filter((t) => !t.dead);
   for (const b of balls) { b.a += dt; const k = Math.min(1, b.a / b.d), e = b.t && !b.t.dead ? b.t.g.position : b.to; b.m.position.lerpVectors(b.from, e, k); b.m.position.y += Math.sin(k * 3.14) * 0.5; b.m.rotation.x += dt * 20; b.m.scale.setScalar(0.3 + 0.7 * k); if (k >= 1) { land(b); b.done = 1; } } balls = balls.filter((b) => !b.done);
   shake = Math.max(0, shake - dt * 2); view.style.transform = shake ? `translate(${(r() - 0.5) * shake * 1.6}%,${(r() - 0.5) * shake * 1.6}%) scale(1.01)` : '';
@@ -266,4 +263,4 @@ $('results').onclick = () => phase === 'results' && lobby();
     });
   };
 })();
-window.__dh = { get s() { return { phase, round, clock, n: targets.length, players: [...players.values()].map(({ name, score, hits, shots, x, y, on, ammo }) => ({ name, score, hits, shots, x, y, on, ammo })), ...stage?.info() }; }, targets: () => targets, scr, spawn, get stage() { return stage; } };
+window.__dh = { get s() { return { phase, round, clock, n: targets.length, players: [...players.values()].map(({ name, score, hits, shots, x, y, on }) => ({ name, score, hits, shots, x, y, on })), ...stage?.info() }; }, targets: () => targets, scr, spawn, get stage() { return stage; } };
