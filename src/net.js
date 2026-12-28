@@ -36,7 +36,7 @@ export function hostRoom({ onOpen, onMsg, onJoin, onLeave, onError }) {
 }
 
 export function joinRoom(code, metadata, { onOpen, onMsg, onLost, onError }) {
-  const peer = new Peer(); let ctl, fast, fastOk = false, dead = false, opened = false;
+  const peer = new Peer(crypto.randomUUID()); let ctl, fast, fastOk = false, dead = false, opened = false;
   const lost = () => { if (dead) return; dead = true; clearTimeout(t); peer.destroy(); opened ? onLost() : onError('Could not reach the big screen. Check both are on the same Wi-Fi, then try again.'); };
   const t = setTimeout(() => { if (!opened) lost(); }, 15000);
   peer.on('open', () => {

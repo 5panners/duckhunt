@@ -72,7 +72,7 @@ function prep() {
   for (const k of ['duck', 'ginger', 'cane', 'snowman', 'star', 'pudding', 'penguin', 'sleigh']) variants[k] = [M[k]];
   snowGeo = new T.IcosahedronGeometry(0.15, 4); { const a = snowGeo.attributes.position, v = new T.Vector3(); for (let i = 0; i < a.count; i++) { v.fromBufferAttribute(a, i); v.multiplyScalar(1 + 0.07 * Math.sin(v.x * 61 + 1) * Math.sin(v.y * 53) + 0.05 * Math.sin(v.z * 97 + v.x * 40)); a.setXYZ(i, v.x, v.y, v.z); } snowGeo.computeVertexNormals(); } snowMat = new T.MeshStandardMaterial({ color: '#f4f8ff', roughness: 0.7 });
   // draw everything once now, so nothing stutters the first time it appears
-  const all = Object.values(variants).flat().map((v) => v.clone(true)); all.push(new T.Mesh(snowGeo, snowMat), new T.Mesh(stage.shadowGeo, stage.shadowMat)); all.forEach((o, i) => { o.position.set((i % 6) - 2.5, Math.floor(i / 6) - 1.5, -9); stage.scene.add(o); }); stage.render(0.001); all.forEach((o) => stage.scene.remove(o));
+  const all = Object.values(variants).flat().map((v) => v.clone(true)); all.push(new T.Mesh(snowGeo, snowMat), new T.Mesh(stage.shadowGeo, stage.shadowMat)); all.forEach((o, i) => { o.position.set((i % 6) - 2.5, Math.floor(i / 6) - 1.5, -9); stage.scene.add(o); }); stage.fx.puff({ x: 0, y: 0, z: -9 }, 1, { l: 0.01 }); stage.fx.burst({ x: 0, y: 0, z: -9 }, 1, ['#fff'], { l: 0.01 }); stage.render(0.001); all.forEach((o) => stage.scene.remove(o));
 }
 let snowGeo, snowMat;
 const lane = (z) => (ROUNDS[Math.max(0, round)]?.w === 'parlour' ? -1.7 : Math.max(-1.95, Math.min(...[-0.55, -0.3, -0.12, 0.12, 0.3, 0.55].map((u) => stage.groundAt(u * z * TX, z)))));
@@ -179,7 +179,7 @@ function hit(p, t, chain) {
 const wait = (s) => new Promise((k) => (timers.push({ s, k }))); const timers = [];
 function banner(h, p = '') { $('banner').innerHTML = `<h2>${h}</h2><p>${p}</p>`; layer('banner', true); }
 const everyone = (msg) => players.forEach((p) => sendPhase(p, msg));
-async function cut(world, fn) { const w = $('wash').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, fill: 'forwards' }); await wait(0.5); clearTargets(); stage.setWorld(world); fn?.(); await wait(0.15); w.cancel(); $('wash').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700 }); }
+async function cut(world, fn) { const w = $('wash').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, fill: 'forwards' }); await wait(0.5); clearTargets(); await stage.need(world).catch(() => {}); stage.setWorld(world); fn?.(); await wait(0.15); w.cancel(); $('wash').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700 }); }
 function lobby() { phase = 'lobby'; round = 0; layer('open', false); layer('results', false); layer('hud', false); layer('lobby', true); stage.setWorld('village'); for (const [k, p] of players) if (!p.on) players.delete(k); music('night'); roster(); everyone(); spawnT = 0.5; }
 async function begin() {
   if ((phase !== 'lobby' && phase !== 'results') || !active().length) return; phase = 'intro'; layer('lobby', false); layer('results', false); music(null);
@@ -213,16 +213,26 @@ function spawner(dt) {
 }
 
 // ---------------------------------------------------------------- reticles
-const ret = $('ret'), cx = ret.getContext('2d');
+const ret = $('ret'), cx = ret.getContext('2d'); let vw = 0, vh = 0, dirty = [];
+new ResizeObserver(() => { vw = view.clientWidth; vh = view.clientHeight; const d = Math.min(2, devicePixelRatio, 2560 / Math.max(1, vw)); ret.width = Math.round(vw * d); ret.height = Math.round(vh * d); dirty = []; for (const p of players.values()) p.art = null; }).observe(view);
+// each player's crosshair and name are drawn once and then stamped, instead of being redrawn 60 times a second
+function artwork(p, w, d, key) {
+  const R = w * (p.easy ? 0.027 : 0.021), mk = (W, H, f) => { const c = document.createElement('canvas'); c.width = Math.ceil(W * d); c.height = Math.ceil(H * d); const x = c.getContext('2d'); x.scale(d, d); f(x); return { c, w: c.width / d, h: c.height / d }; };
+  const s = R * 2.7 + w * 0.014, ring = mk(s, s, (x) => { x.translate(s / 2, s / 2); x.lineCap = 'round'; for (const [c, l] of [['#000a', 0.0062], [p.c, 0.0034]]) { x.strokeStyle = c; x.lineWidth = w * l; x.beginPath(); x.arc(0, 0, R, 0, 7); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { x.moveTo(a * R * 0.72, b * R * 0.72); x.lineTo(a * R * 1.35, b * R * 1.35); } x.stroke(); } });
+  cx.font = `700 ${w * 0.0125}px ui-rounded,system-ui`; const lw = Math.max(cx.measureText(p.name).width + w * 0.01, w * 0.03);
+  const name = mk(lw, w * 0.024, (x) => { x.lineJoin = 'round'; x.font = cx.font; x.textAlign = 'center'; x.lineWidth = w * 0.003; x.strokeStyle = '#000b'; x.strokeText(p.name, lw / 2, w * 0.016); x.fillStyle = '#fff'; x.fillText(p.name, lw / 2, w * 0.016); });
+  const face = mk(w * 0.028, w * 0.026, (x) => { x.fillStyle = '#fff'; x.textAlign = 'center'; x.font = `${w * 0.016}px system-ui`; x.fillText(p.av, w * 0.014, w * 0.02); });
+  return (p.art = { key, R, ring, name, face });
+}
 function reticles(dt) {
-  const w = view.clientWidth, h = view.clientHeight, d = Math.min(2, devicePixelRatio); if (ret.width !== Math.round(w * d)) { ret.width = Math.round(w * d); ret.height = Math.round(h * d); } cx.setTransform(d, 0, 0, d, 0, 0); cx.clearRect(0, 0, w, h); if (!['lobby', 'play', 'intro'].includes(phase)) return;
+  const w = vw, h = vh; if (!w) return; const d = ret.width / w; cx.setTransform(d, 0, 0, d, 0, 0); for (const b of dirty) cx.clearRect(...b); dirty = []; if (!['lobby', 'play', 'intro'].includes(phase)) return;
   for (const p of players.values()) {
     if (!p.on) continue; const far = Math.hypot(p.tx - p.x, p.ty - p.y), k = 1 - Math.exp(-dt * Math.min(130, 32 + far * 900)); // steady when still, instant when swinging
     p.x += (p.tx - p.x) * k; p.y += (p.ty - p.y) * k; p.kick = Math.max(0, (p.kick || 0) - dt * 6);
-    const x = (p.x * 0.5 + 0.5) * w, y = (0.5 - p.y * 0.5) * h, R = w * (p.easy ? 0.027 : 0.021) * (1 + p.kick * 0.35); cx.lineCap = 'round';
-    for (const [c, l] of [['#000a', 0.0062], [p.c, 0.0034]]) { cx.strokeStyle = c; cx.lineWidth = w * l; cx.beginPath(); cx.arc(x, y, R, 0, 7); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { cx.moveTo(x + a * R * 0.72, y + b * R * 0.72); cx.lineTo(x + a * R * 1.35, y + b * R * 1.35); } cx.stroke(); }
-    cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, w * 0.0022, 0, 7); cx.fill();
-    cx.lineJoin = 'round'; cx.font = `700 ${w * 0.0125}px ui-rounded,system-ui`; cx.textAlign = 'center'; const ly = y + R * 1.35 + w * 0.016; cx.lineWidth = w * 0.003; cx.strokeStyle = '#000b'; cx.strokeText(p.name, x, ly); cx.fillStyle = '#fff'; cx.fillText(p.name, x, ly); cx.font = `${w * 0.016}px system-ui`; cx.fillText(p.av, x - R * 1.2, y - R * 0.95);
+    const x = (p.x * 0.5 + 0.5) * w, y = (0.5 - p.y * 0.5) * h, key = `${p.name}|${p.av}|${p.easy}`, { ring, name, face, R: R0 } = p.art?.key === key ? p.art : artwork(p, w, d, key), g = 1 + p.kick * 0.35, R = R0 * g, rw = ring.w * g;
+    cx.drawImage(ring.c, x - rw / 2, y - rw / 2, rw, rw); cx.fillStyle = '#fff'; cx.beginPath(); cx.arc(x, y, w * 0.0022, 0, 7); cx.fill();
+    const ny = y + R * 1.35, fx = x - R * 1.2 - face.w / 2, fy = y - R * 0.95 - w * 0.02; cx.drawImage(name.c, x - name.w / 2, ny, name.w, name.h); cx.drawImage(face.c, fx, fy, face.w, face.h);
+    const m = Math.max(rw, name.w) / 2 + 2, l = Math.min(x - m, fx - 2), t = Math.min(y - rw / 2, fy) - 2; dirty.push([l, t, x + m - l, ny + name.h + 2 - t]);
   }
 }
 let last = 0;
@@ -233,7 +243,7 @@ function tick(dt) {
   for (const b of balls) { b.a += dt; const k = Math.min(1, b.a / b.d), e = b.t && !b.t.dead ? b.t.g.position : b.to; b.m.position.lerpVectors(b.from, e, k); b.m.position.y += Math.sin(k * 3.14) * 0.5; b.m.rotation.x += dt * 20; b.m.scale.setScalar(0.3 + 0.7 * k); if (k >= 1) { land(b); b.done = 1; } } balls = balls.filter((b) => !b.done);
   shake = Math.max(0, shake - dt * 2); view.style.transform = shake ? `translate(${(r() - 0.5) * shake * 1.6}%,${(r() - 0.5) * shake * 1.6}%) scale(1.01)` : '';
 }
-function frame(now) { const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now; tick(dt); stage.render(dt); reticles(dt); remember(performance.now()); requestAnimationFrame(frame); }
+function frame(now) { const was = last || now, dt = Math.min(0.05, (now - was) / 1000); last = now; tick(dt); stage.render(dt, (now - was) / 1000); reticles(dt); remember(performance.now()); requestAnimationFrame(frame); }
 
 // A flat picture with its own white border: dark-mode tools recolour SVG and CSS, but leave pictures alone.
 function qrImage(q) {
@@ -253,6 +263,7 @@ $('results').onclick = () => phase === 'results' && lobby();
 (async () => {
   try { stage = await makeStage(view, (p) => ($('enter').textContent = `Loading ${Math.round(p * 100)}%`)); } catch (e) { console.error(e); $('enter').textContent = 'Could not load the game. Refresh to retry.'; return; }
   prep(); $('enter').textContent = 'Open the big screen'; $('enter').disabled = false; requestAnimationFrame(frame);
+  stage.need('parlour').catch(() => {}).then(() => stage.need('aurora')).catch(() => {}); // the later rounds arrive while people join
   $('enter').onclick = () => {
     initAudio(); if (!Q.has('nofull')) $('stage').requestFullscreen?.().catch(() => {}); navigator.wakeLock?.request('screen').catch(() => {}); lobby();
     net = hostRoom({

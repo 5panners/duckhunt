@@ -63,7 +63,9 @@ let tx = 0, ty = 0, pid = null, px, py, moved = 0, seq = Date.now(), sid = Date.
 const pos = () => (touch ? [tx, ty] : aimer.read());
 // each throw rides along with every aim update for a moment, so one lost packet can't lose or delay it; the big screen ignores repeats
 const recent = () => { const n = performance.now(); shots = shots.filter((s) => n - s[3] < 350); return shots.map(([i, x, y, t]) => [i, x, y, Math.round(n - t)]); };
-const sendAim = () => { if (!playing || !net) return; const n = performance.now(); if (n - sent < 12) return; sent = n; const [x, y] = pos(), m = { t: 'a', n: ++seq, x: +x.toFixed(4), y: +y.toFixed(4) }, r = recent(); if (r.length) m.r = r; net.aim(m); };
+// a pointer that isn't moving is repeated ten times a second instead of sixty: less Wi-Fi traffic, longer battery
+let lx, ly, same = 0;
+const sendAim = () => { if (!playing || !net) return; const n = performance.now(); if (n - sent < 12) return; const [x, y] = pos(); same = Math.abs(x - lx) < 2e-4 && Math.abs(y - ly) < 2e-4 ? same + 1 : 0; if (same > 3 && n - sent < 100 && !shots.length) return; sent = n; lx = x; ly = y; const m = { t: 'a', n: ++seq, x: +x.toFixed(4), y: +y.toFixed(4) }, r = recent(); if (r.length) m.r = r; net.aim(m); };
 const fire = () => { if (!playing || !net) return; const [x, y] = pos().map((v) => +v.toFixed(4)); shots.push([++sid, x, y, performance.now()]); net.send({ t: 'f', x, y, r: recent() }); sent = 0; sendAim(); tone(700, 180, 0.12, 'triangle'); buzz(15); };
 const F = $('fire');
 F.addEventListener('pointerdown', (e) => { e.preventDefault(); F.classList.add('dn'); pid = e.pointerId; px = e.clientX; py = e.clientY; moved = 0; F.setPointerCapture(pid); if (!touch) fire(); });
@@ -75,7 +77,7 @@ let relay = false; setInterval(() => net?.ping({ t: 'pg', k: performance.now(), 
 
 const flash = (c) => { F.classList.remove('hit', 'bad'); void F.offsetWidth; F.classList.add(c); };
 function recv(m) {
-  if (m.t === 'pg') { const v = performance.now() - m.k; rtt = rtt ? rtt * 0.8 + v * 0.2 : v; $('lag').textContent = `${Math.round(rtt)} ms${relay ? ' via internet' : ''}`; $('lag').className = relay || rtt > 90 ? 'slow' : ''; return; }
+  if (m.t === 'pg') { const v = performance.now() - m.k; rtt = rtt ? rtt * 0.8 + v * 0.2 : v; const s = `${Math.round(rtt)} ms${relay ? ' via internet' : ''}`; if ($('lag').textContent !== s) $('lag').textContent = s; $('lag').className = relay || rtt > 90 ? 'slow' : ''; return; }
   if (m.t === 'you') { document.body.style.setProperty('--c', m.c); $('who').textContent = `${av} ${st.dhname}`; $('sc').textContent = m.s.toLocaleString(); }
   if (m.t === 'h') { $('sc').textContent = m.s.toLocaleString(); if (m.p > 0) { flash('hit'); tone(900, 1700, 0.16); buzz(35); } else { flash('bad'); tone(240, 90, 0.35, 'sawtooth', 0.18); buzz([60, 40, 60]); } $('fs').textContent = m.k || ''; }
   if (m.t === 'ph') { $('go').hidden = !m.lobby; $('go').textContent = m.again ? 'Play again' : 'Start game'; $('fs').textContent = m.msg || ''; if (m.s != null) $('sc').textContent = m.s.toLocaleString(); }
